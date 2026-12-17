@@ -4,9 +4,16 @@ on:
 permissions:
   contents: read
 jobs:
-  qa:
-    uses: ./.github/workflows/plugin-qa.yml
+  static:
+    uses: ./.github/workflows/static.yml
     with:
       slug: dummy-plugin
       main-file: examples/dummy-plugin/dummy-plugin.php
       woo: false
+  runtime:
+    needs: static
+    uses: ./.github/workflows/runtime.yml
+    with:
+      slug: dummy-plugin
+      woo: false
+      source-dir: examples/dummy-plugin

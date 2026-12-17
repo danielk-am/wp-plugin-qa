@@ -1,0 +1,208 @@
+name: wp-plugin-qa runtime
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: 'Plugin slug (install directory name)'
+        required: true
+        type: string
+      main-file:
+        description: 'Path to the main plugin file (reserved for future use; activation uses the slug)'
+        required: false
+        type: string
+        default: ''
+      source-dir:
+        description: 'Directory inside the checkout that is the plugin root (default: repo root)'
+        required: false
+        type: string
+        default: '.'
+      woo:
+        description: 'Plugin integrates with WooCommerce'
+        required: false
+        type: boolean
+        default: false
+      php:
+        description: 'PHP version for this leg'
+        required: false
+        type: string
+        default: '8.3'
+      wp:
+        description: 'WordPress version for this leg'
+        required: false
+        type: string
+        default: 'latest'
+      woo-version:
+        description: 'WooCommerce version for this leg'
+        required: false
+        type: string
+        default: 'latest'
+      hpos:
+        description: 'Enable HPOS (custom order tables) for this leg: yes|no'
+        required: false
+        type: string
+        default: 'no'
+      pcp-waived:
+        description: 'Comma-separated Plugin Check warning codes to waive'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: Runtime (PHP ${{ inputs.php }} / WP ${{ inputs.wp }} / HPOS ${{ inputs.hpos }})
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: wordpress
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          path: plugin
+
+      - name: Checkout QA kit
+        uses: actions/checkout@v4
+        with:
+          repository: danielk-am/wp-plugin-qa
+          path: wpqa-kit
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php }}
+          extensions: mysqli, mbstring, dom, zip, gd, curl
+          tools: wp-cli, phpunit:9.6
+
+      - name: Detect PHPUnit mode
+        id: phpunit
+        run: |
+          set -euo pipefail
+          mode=none
+          if [ -f plugin/phpunit.xml.dist ] || [ -f plugin/phpunit.xml ]; then
+            mode=standalone
+            if grep -rq -e 'WP_TESTS_DIR' -e 'WC_PLUGIN_DIR' plugin/tests/ 2>/dev/null; then
+              mode=woocommerce-dev
+            fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "PHPUnit mode: $mode"
+
+      - name: Build distributable package
+        run: |
+          set -euo pipefail
+          SLUG='${{ inputs.slug }}'
+          SRC="plugin/${{ inputs.source-dir }}"
+          SRC="${SRC%/}"
+          mkdir -p dist
+          wp package install wp-cli/dist-archive-command || true
+          # --dest-dir pins the zip root to the plugin slug so the installed
+          # plugin directory matches `slug` exactly.
+          if wp dist-archive "$SRC" "$SLUG.zip" --dest-dir="$SLUG"; then
+            echo "Built with wp dist-archive (.distignore respected)"
+          else
+            echo "dist-archive unavailable; copying checkout"
+            mkdir -p "dist/$SLUG"
+            rsync -a --exclude='.git' --exclude='.github' --exclude='design' --exclude='docs' "$SRC/" "dist/$SLUG/"
+            (cd dist && zip -qr "../$SLUG.zip" "$SLUG")
+          fi
+          unzip -l "$SLUG.zip" | head -8
+
+      - name: Install disposable WordPress
+        run: |
+          set -euo pipefail
+          mkdir wp
+          wp core download --path=wp --version='${{ inputs.wp }}'
+          wp config create --path=wp --dbname=wordpress --dbuser=root --dbpass=wordpress --dbhost=127.0.0.1:3306
+          wp config set DISABLE_WP_CRON true --raw --path=wp
+          wp config set WP_DEBUG true --raw --path=wp
+          wp config set WP_DEBUG_LOG true --raw --path=wp
+          wp config set WP_DEBUG_DISPLAY false --raw --path=wp
+          wp core install --path=wp --url=http://127.0.0.1:8899 --title=QA --admin_user=admin --admin_password=qa-disposable-only --admin_email=qa@example.invalid --skip-email
+          if [ '${{ inputs.woo }}' = 'true' ]; then
+            if [ '${{ inputs.woo-version }}' = 'latest' ]; then
+              wp plugin install woocommerce --activate --path=wp
+            else
+              wp plugin install woocommerce --version='${{ inputs.woo-version }}' --activate --path=wp
+            fi
+            wp option update woocommerce_custom_orders_table_enabled '${{ inputs.hpos }}' --path=wp
+            echo "HPOS enabled: ${{ inputs.hpos }}"
+          fi
+
+      - name: Install and activate plugin
+        run: |
+          set -euo pipefail
+          SLUG='${{ inputs.slug }}'
+          wp plugin install "$SLUG.zip" --activate --path=wp
+          wp plugin list --path=wp --format=table
+
+      - name: Plugin Check (PCP) on the installed package
+        env:
+          PCP_WAIVED: ${{ inputs.pcp-waived }}
+        run: |
+          set -euo pipefail
+          SLUG='${{ inputs.slug }}'
+          wp plugin install plugin-check --activate --path=wp
+          php -S 127.0.0.1:8899 -t wp > pcp-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8899/wp-login.php > /dev/null; then break; fi
+            sleep 1
+          done
+          set +e
+          wp plugin check "$SLUG" --path=wp --require=wp/wp-content/plugins/plugin-check/cli.php --format=json > plugin-check.json 2> plugin-check.stderr
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then cat plugin-check.stderr; fi
+          php wpqa-kit/bin/ci-plugin-check.php plugin-check.json "$SLUG"
+
+      - name: PHPUnit
+        if: ${{ steps.phpunit.outputs.mode != 'none' }}
+        run: |
+          set -euo pipefail
+          if [ '${{ steps.phpunit.outputs.mode }}' = 'woocommerce-dev' ]; then
+            bash wpqa-kit/bin/install-wp-tests.sh wpqa_tests root wordpress 127.0.0.1:3306 '${{ inputs.wp }}'
+            if [ '${{ inputs.woo-version }}' = 'latest' ]; then
+              git clone --depth 1 https://github.com/woocommerce/woocommerce.git woocommerce
+            else
+              git clone --depth 1 --branch '${{ inputs.woo-version }}' https://github.com/woocommerce/woocommerce.git woocommerce
+            fi
+            composer install --working-dir=woocommerce --no-interaction --no-progress
+            export WC_PLUGIN_DIR="$GITHUB_WORKSPACE/woocommerce"
+            export WP_TESTS_DIR="$GITHUB_WORKSPACE/wordpress-tests-lib"
+          fi
+          cd plugin
+          phpunit --configuration phpunit.xml.dist
+
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.slug }}-php${{ inputs.php }}-hpos${{ inputs.hpos }}
+          path: |
+            plugin-check.json
+            plugin-check.stderr
+            pcp-server.log
+            wp/wp-content/debug.log
+          if-no-files-found: ignore
+
+      - name: Print debug log on failure
+        if: failure()
+        run: |
+          if [ -f wp/wp-content/debug.log ]; then tail -100 wp/wp-content/debug.log; fi

@@ -1,0 +1,85 @@
+name: wp-plugin-qa static
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: 'Plugin slug (install directory name)'
+        required: true
+        type: string
+      main-file:
+        description: 'Path to the main plugin file'
+        required: true
+        type: string
+      woo:
+        description: 'Plugin integrates with WooCommerce'
+        required: false
+        type: boolean
+        default: false
+      php-version:
+        description: 'PHP version for the static job'
+        required: false
+        type: string
+        default: '8.3'
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Static (lint, headers, HPOS, standards)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Checkout QA kit
+        uses: actions/checkout@v4
+        with:
+          repository: danielk-am/wp-plugin-qa
+          path: wpqa-kit
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: mbstring, dom, zip, json, curl
+
+      - name: PHP syntax lint
+        run: |
+          failed=0
+          while IFS= read -r -d '' file; do
+            php -l "$file" || failed=1
+          done < <(find . -type f -name '*.php' ! -path './.git/*' ! -path './vendor/*' ! -path './node_modules/*' ! -path './build/*' ! -path './pdf-dependencies/*' -print0)
+          exit "$failed"
+
+      - name: Compatibility header and HPOS gate
+        run: |
+          php wpqa-kit/bin/wpqa-static-check.php \
+            --main-file '${{ inputs.main-file }}' \
+            --slug '${{ inputs.slug }}' \
+            --woo '${{ inputs.woo }}'
+
+      - name: PHPCS (WordPress / WooCommerce standards)
+        if: ${{ hashFiles('phpcs.xml.dist', 'phpcs.xml', '.phpcs.xml') != '' }}
+        run: |
+          mkdir -p tools
+          cd tools
+          composer config allow-plugins.dealerdirect/phpcodesniffer-composer-installer true --quiet
+          if [ '${{ inputs.woo }}' = 'true' ]; then
+            composer require --quiet wp-coding-standards/wpcs woocommerce/woocommerce-sniffs
+          else
+            composer require --quiet wp-coding-standards/wpcs
+          fi
+          cfg="$(ls ../phpcs.xml.dist ../phpcs.xml ../.phpcs.xml 2>/dev/null | head -1)"
+          vendor/bin/phpcs --standard="$cfg" --report=full
+
+      - name: PHPStan
+        if: ${{ hashFiles('phpstan.neon.dist', 'phpstan.neon') != '' }}
+        run: |
+          mkdir -p tools
+          cd tools
+          composer config allow-plugins.phpstan/extension-installer true --quiet
+          composer require --quiet phpstan/phpstan szepeviktor/phpstan-wordpress phpstan/extension-installer
+          cfg="$(ls ../phpstan.neon.dist ../phpstan.neon 2>/dev/null | head -1)"
+          vendor/bin/phpstan analyse --configuration="$cfg" --no-progress
