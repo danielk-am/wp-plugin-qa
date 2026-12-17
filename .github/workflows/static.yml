@@ -65,11 +65,12 @@ jobs:
         run: |
           mkdir -p tools
           cd tools
-          composer config allow-plugins.dealerdirect/phpcodesniffer-composer-installer true --quiet
+          echo '{}' > composer.json
+          composer config allow-plugins.dealerdirect/phpcodesniffer-composer-installer true --no-interaction
           if [ '${{ inputs.woo }}' = 'true' ]; then
-            composer require --quiet wp-coding-standards/wpcs woocommerce/woocommerce-sniffs
+            composer require --no-interaction --quiet wp-coding-standards/wpcs woocommerce/woocommerce-sniffs
           else
-            composer require --quiet wp-coding-standards/wpcs
+            composer require --no-interaction --quiet wp-coding-standards/wpcs
           fi
           cfg="$(ls ../phpcs.xml.dist ../phpcs.xml ../.phpcs.xml 2>/dev/null | head -1)"
           vendor/bin/phpcs --standard="$cfg" --report=full
@@ -79,7 +80,8 @@ jobs:
         run: |
           mkdir -p tools
           cd tools
-          composer config allow-plugins.phpstan/extension-installer true --quiet
-          composer require --quiet phpstan/phpstan szepeviktor/phpstan-wordpress phpstan/extension-installer
+          echo '{}' > composer.json
+          composer config allow-plugins.phpstan/extension-installer true --no-interaction
+          composer require --no-interaction --quiet phpstan/phpstan szepeviktor/phpstan-wordpress phpstan/extension-installer
           cfg="$(ls ../phpstan.neon.dist ../phpstan.neon 2>/dev/null | head -1)"
           vendor/bin/phpstan analyse --configuration="$cfg" --no-progress
