@@ -146,17 +146,18 @@ jobs:
         run: |
           set -euo pipefail
           SLUG='${{ inputs.slug }}'
-          pwd
-          ls -la "$SLUG.zip"
-          rc=0
-          wp plugin install "$SLUG.zip" --activate --path=wp > install.log 2>&1 || rc=$?
-          cat install.log
+          # Install by directory copy rather than the Upgrader: the local-zip
+          # install path silently no-ops on some stacks (observed with
+          # WooCommerce active) while directory installs are deterministic.
+          rm -rf "wp/wp-content/plugins/$SLUG"
+          cp -R "dist/$SLUG" "wp/wp-content/plugins/$SLUG"
+          wp plugin activate "$SLUG" --path=wp
           wp plugin is-installed "$SLUG" --path=wp || {
-            echo "FAIL: plugin '$SLUG' is not installed after the install command (rc=$rc)."
+            echo "FAIL: plugin '$SLUG' is not installed after install."
             wp plugin list --path=wp --format=table
+            ls "wp/wp-content/plugins/"
             exit 1
           }
-          wp plugin activate "$SLUG" --path=wp
           wp plugin list --path=wp --format=table
 
       - name: Plugin Check (PCP) on the installed package
