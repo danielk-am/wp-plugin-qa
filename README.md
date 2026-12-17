@@ -21,10 +21,10 @@ dispatch runs the full gate with no further setup.
    has a `phpcs.xml(.dist)`.
 4. PHPStan — runs only when the repo has a `phpstan.neon(.dist)`.
 
-**Runtime job** (per matrix entry, default PHP 8.3):
+**Runtime job** (one leg per caller matrix entry, defaults PHP 8.3 / WP latest):
 - Disposable WordPress (latest) + MySQL 8.
 - WooCommerce plugins: WooCommerce latest with a dedicated **HPOS on / HPOS off** matrix leg.
-- Plugin packaged with `wp dist-archive` (respects `.distignore`), installed and activated.
+- Plugin packaged with `wp dist-archive` (respects `.distignore`, zip root pinned to the slug via `--dest-dir`), installed and activated.
 - **Plugin Check (PCP)** runs against the installed package via
   `wp plugin check <slug> --format=json`; every official finding blocks
   (`bin/ci-plugin-check.php`). Waive specific warning codes with the
@@ -34,7 +34,12 @@ dispatch runs the full gate with no further setup.
   - `standalone` mode: plain `phpunit --configuration phpunit.xml.dist`.
   - `woocommerce-dev` mode (bootstrap references `WP_TESTS_DIR`/`WC_PLUGIN_DIR`):
     installs the WordPress test library, clones WooCommerce, `composer install`,
-    then runs PHPUnit against the matrix's WooCommerce version and HPOS state.
+    then runs PHPUnit against that leg's WooCommerce version and HPOS state.
+
+GitHub Actions cannot generate a `strategy.matrix` from `needs.*.outputs` inside
+a reusable workflow, so the matrix lives in the caller: two reusable workflows
+(`static.yml`, `runtime.yml`) and a caller-owned matrix that fans the runtime
+out per PHP/Woo/HPOS leg.
 
 ## Caller template
 
@@ -48,15 +53,33 @@ on:
 permissions:
   contents: read
 jobs:
-  qa:
-    uses: danielk-am/wp-plugin-qa/.github/workflows/plugin-qa.yml@main
+  static:
+    uses: danielk-am/wp-plugin-qa/.github/workflows/static.yml@main
     with:
       slug: <plugin-slug>
       main-file: <main-plugin-file.php>
       woo: true        # or false
-      # matrix: '[{"php":"8.3","wp":"latest","woo":"latest","hpos":"yes"}, ...]'  # optional override
-      # pcp-waived: 'some_warning_code'  # optional
+  runtime:
+    needs: static
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - hpos: 'yes'   # WooCommerce plugins: one leg per tested HPOS state
+          - hpos: 'no'
+    uses: danielk-am/wp-plugin-qa/.github/workflows/runtime.yml@main
+    with:
+      slug: <plugin-slug>
+      woo: true
+      hpos: ${{ matrix.hpos }}
+      # php: '8.3'        # optional per-leg overrides
+      # wp: 'latest'
+      # woo-version: 'latest'
+      # pcp-waived: 'some_warning_code'
 ```
+
+Non-WooCommerce plugins drop the matrix and pass `woo: false`. Plugins whose
+source lives in a subdirectory pass `source-dir`.
 
 ## Local run
 
