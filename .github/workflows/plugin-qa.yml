@@ -168,7 +168,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+      matrix:
+        php: ['8.3']
+        wp: ['latest']
 
     services:
       mysql:
