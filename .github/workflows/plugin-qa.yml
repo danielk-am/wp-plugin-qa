@@ -163,7 +163,7 @@ jobs:
           echo "phpunit-mode=$mode" >> "$GITHUB_OUTPUT"
 
   runtime:
-    name: Runtime (PHP ${{ matrix.php }} / WP ${{ matrix.wp }}${{ matrix.woo && format(' / Woo {0} / HPOS {1}', matrix.woo, matrix.hpos) || '' }})
+    name: Runtime
     needs: [static, prepare]
     runs-on: ubuntu-latest
     strategy:
@@ -289,7 +289,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.slug }}-php${{ matrix.php }}${{ matrix.hpos && format('-hpos{0}', matrix.hpos) || '' }}
+          name: ${{ inputs.slug }}-${{ matrix.php }}
           path: |
             plugin-check.json
             plugin-check.stderr

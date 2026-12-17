@@ -1,0 +1,12 @@
+name: QA dummy plugin
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qa:
+    uses: ./.github/workflows/plugin-qa.yml
+    with:
+      slug: dummy-plugin
+      main-file: examples/dummy-plugin/dummy-plugin.php
+      woo: false
