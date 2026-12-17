@@ -7,13 +7,13 @@ jobs:
   static:
     uses: ./.github/workflows/static.yml
     with:
-      slug: dummy-plugin
-      main-file: examples/dummy-plugin/dummy-plugin.php
+      slug: qa-dummy
+      main-file: examples/qa-dummy/qa-dummy.php
       woo: false
   runtime:
     needs: static
     uses: ./.github/workflows/runtime.yml
     with:
-      slug: dummy-plugin
+      slug: qa-dummy
       woo: false
-      source-dir: examples/dummy-plugin
+      source-dir: examples/qa-dummy
