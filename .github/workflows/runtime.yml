@@ -109,19 +109,17 @@ jobs:
           SLUG='${{ inputs.slug }}'
           SRC="plugin/${{ inputs.source-dir }}"
           SRC="${SRC%/}"
-          mkdir -p dist
-          wp package install wp-cli/dist-archive-command || true
-          # --dest-dir pins the zip root to the plugin slug so the installed
-          # plugin directory matches `slug` exactly.
-          if wp dist-archive "$SRC" "$SLUG.zip" --dest-dir="$SLUG"; then
-            echo "Built with wp dist-archive (.distignore respected)"
-          else
-            echo "dist-archive unavailable; copying checkout"
-            mkdir -p "dist/$SLUG"
-            rsync -a --exclude='.git' --exclude='.github' --exclude='design' --exclude='docs' "$SRC/" "dist/$SLUG/"
-            (cd dist && zip -qr "../$SLUG.zip" "$SLUG")
-          fi
-          unzip -l "$SLUG.zip" | head -8
+          # Copy the plugin source into a slug-named directory so the zip root
+          # (and therefore the installed plugin directory) matches `slug`.
+          # Dev-only directories stay out of the distributed package.
+          mkdir -p "dist/$SLUG"
+          rsync -a \
+            --exclude='.git' --exclude='.github' --exclude='.wordpress-org' \
+            --exclude='design' --exclude='docs' --exclude='tests' \
+            --exclude='bin' --exclude='node_modules' \
+            "$SRC/" "dist/$SLUG/"
+          (cd dist && zip -qr "../$SLUG.zip" "$SLUG")
+          unzip -l "$SLUG.zip" | head -12
 
       - name: Install disposable WordPress
         run: |
@@ -148,7 +146,17 @@ jobs:
         run: |
           set -euo pipefail
           SLUG='${{ inputs.slug }}'
-          wp plugin install "$SLUG.zip" --activate --path=wp
+          pwd
+          ls -la "$SLUG.zip"
+          rc=0
+          wp plugin install "$SLUG.zip" --activate --path=wp > install.log 2>&1 || rc=$?
+          cat install.log
+          wp plugin is-installed "$SLUG" --path=wp || {
+            echo "FAIL: plugin '$SLUG' is not installed after the install command (rc=$rc)."
+            wp plugin list --path=wp --format=table
+            exit 1
+          }
+          wp plugin activate "$SLUG" --path=wp
           wp plugin list --path=wp --format=table
 
       - name: Plugin Check (PCP) on the installed package
