@@ -113,11 +113,19 @@ jobs:
           # (and therefore the installed plugin directory) matches `slug`.
           # Dev-only directories stay out of the distributed package.
           mkdir -p "dist/$SLUG"
-          rsync -a \
-            --exclude='.git' --exclude='.github' --exclude='.wordpress-org' \
-            --exclude='design' --exclude='docs' --exclude='tests' \
-            --exclude='bin' --exclude='node_modules' \
-            "$SRC/" "dist/$SLUG/"
+          RSYNC_ARGS=(
+            -a
+            --exclude='.git' --exclude='.github' --exclude='.wordpress-org'
+            --exclude='.gitignore' --exclude='.distignore' --exclude='.DS_Store'
+            --exclude='.editorconfig' --exclude='.gitattributes'
+            --exclude='design' --exclude='docs' --exclude='tests'
+            --exclude='bin' --exclude='node_modules'
+          )
+          if [ -f "$SRC/.distignore" ]; then
+            grep -vE '^\s*(#|$)' "$SRC/.distignore" > /tmp/wpqa-distignore.txt || true
+            RSYNC_ARGS+=(--exclude-from=/tmp/wpqa-distignore.txt)
+          fi
+          rsync "${RSYNC_ARGS[@]}" "$SRC/" "dist/$SLUG/"
           (cd dist && zip -qr "../$SLUG.zip" "$SLUG")
           unzip -l "$SLUG.zip" | head -12
 
