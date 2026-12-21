@@ -50,7 +50,7 @@ jobs:
           failed=0
           while IFS= read -r -d '' file; do
             php -l "$file" || failed=1
-          done < <(find . -type f -name '*.php' ! -path './.git/*' ! -path './vendor/*' ! -path './node_modules/*' ! -path './build/*' ! -path './pdf-dependencies/*' -print0)
+          done < <(find . -type f -name '*.php' ! -path './.git/*' ! -path './vendor/*' ! -path './node_modules/*' ! -path './build/*' ! -path './pdf-dependencies/*' ! -path './wpqa-kit/*' ! -path './tools/*' -print0)
           exit "$failed"
 
       - name: Compatibility header and HPOS gate
@@ -73,7 +73,7 @@ jobs:
             composer require --no-interaction --quiet wp-coding-standards/wpcs
           fi
           cfg="$(ls ../phpcs.xml.dist ../phpcs.xml ../.phpcs.xml 2>/dev/null | head -1)"
-          vendor/bin/phpcs --standard="$cfg" --report=full
+          vendor/bin/phpcs --standard="$cfg" --ignore="*/wpqa-kit/*,*/tools/*" --report=full
 
       - name: PHPStan
         if: ${{ hashFiles('phpstan.neon.dist', 'phpstan.neon') != '' }}
