@@ -203,7 +203,7 @@ jobs:
             else
               git clone --depth 1 --filter=blob:none --sparse --branch '${{ inputs.woo-version }}' https://github.com/woocommerce/woocommerce.git woocommerce
             fi
-            git -C woocommerce sparse-checkout set plugins/woocommerce
+            git -C woocommerce sparse-checkout set plugins/woocommerce packages
             composer install --working-dir=woocommerce/plugins/woocommerce --no-interaction --no-progress
             export WC_PLUGIN_DIR="$GITHUB_WORKSPACE/woocommerce/plugins/woocommerce"
             export WP_TESTS_DIR="/tmp/wordpress-tests-lib"
