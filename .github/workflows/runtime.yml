@@ -205,6 +205,14 @@ jobs:
             fi
             git -C woocommerce sparse-checkout set plugins/woocommerce packages
             composer install --working-dir=woocommerce/plugins/woocommerce --no-interaction --no-progress
+            if [ ! -f woocommerce/plugins/woocommerce/includes/react-admin/feature-config.php ]; then
+              mkdir -p woocommerce/plugins/woocommerce/includes/react-admin
+              if [ -f wp/wp-content/plugins/woocommerce/includes/react-admin/feature-config.php ]; then
+                cp wp/wp-content/plugins/woocommerce/includes/react-admin/feature-config.php woocommerce/plugins/woocommerce/includes/react-admin/feature-config.php
+              else
+                printf '<?php\nreturn array();\n' > woocommerce/plugins/woocommerce/includes/react-admin/feature-config.php
+              fi
+            fi
             export WC_PLUGIN_DIR="$GITHUB_WORKSPACE/woocommerce/plugins/woocommerce"
             export WP_TESTS_DIR="/tmp/wordpress-tests-lib"
             export WP_TESTS_PHPUNIT_POLYFILLS_PATH="$WC_PLUGIN_DIR/vendor/yoast/phpunit-polyfills"
