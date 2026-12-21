@@ -194,15 +194,20 @@ jobs:
         run: |
           set -euo pipefail
           if [ '${{ steps.phpunit.outputs.mode }}' = 'woocommerce-dev' ]; then
+            if ! command -v svn >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq subversion
+            fi
             bash wpqa-kit/bin/install-wp-tests.sh wpqa_tests root wordpress 127.0.0.1:3306 '${{ inputs.wp }}'
             if [ '${{ inputs.woo-version }}' = 'latest' ]; then
-              git clone --depth 1 https://github.com/woocommerce/woocommerce.git woocommerce
+              git clone --depth 1 --filter=blob:none --sparse https://github.com/woocommerce/woocommerce.git woocommerce
             else
-              git clone --depth 1 --branch '${{ inputs.woo-version }}' https://github.com/woocommerce/woocommerce.git woocommerce
+              git clone --depth 1 --filter=blob:none --sparse --branch '${{ inputs.woo-version }}' https://github.com/woocommerce/woocommerce.git woocommerce
             fi
-            composer install --working-dir=woocommerce --no-interaction --no-progress
-            export WC_PLUGIN_DIR="$GITHUB_WORKSPACE/woocommerce"
-            export WP_TESTS_DIR="$GITHUB_WORKSPACE/wordpress-tests-lib"
+            git -C woocommerce sparse-checkout set plugins/woocommerce
+            composer install --working-dir=woocommerce/plugins/woocommerce --no-interaction --no-progress
+            export WC_PLUGIN_DIR="$GITHUB_WORKSPACE/woocommerce/plugins/woocommerce"
+            export WP_TESTS_DIR="/tmp/wordpress-tests-lib"
+            export WP_TESTS_PHPUNIT_POLYFILLS_PATH="$WC_PLUGIN_DIR/vendor/yoast/phpunit-polyfills"
           fi
           cd plugin
           phpunit --configuration phpunit.xml.dist
