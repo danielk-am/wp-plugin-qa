@@ -27,9 +27,15 @@ dispatch runs the full gate with no further setup.
 - Plugin packaged with `wp dist-archive` (respects `.distignore`, zip root pinned to the slug via `--dest-dir`), installed and activated.
 - **Plugin Check (PCP)** runs against the installed package via
   `wp plugin check <slug> --format=json`; every official finding blocks
-  (`bin/ci-plugin-check.php`). Waive specific warning codes with the
-  `pcp-waived` input (e.g. `plugin_header_requires_plugins_not_in_directory`
-  for private dependencies the .org directory cannot see).
+  (`bin/ci-plugin-check.php`, printing each blocking file/line/code in the log).
+  Waive specific warning codes with the `pcp-waived` input (e.g.
+  `plugin_header_requires_plugins_not_in_directory` for private dependencies the
+  .org directory cannot see), or exclude a .org-only check slug explicitly via
+  `pcp-exclude-checks` (e.g. `plugin_updater` for self-hosted `Update URI`
+  plugins).
+- `setup-php` authenticates with `GITHUB_TOKEN` and is backed by an automatic
+  official `wp-cli.phar` retry fallback so transient GitHub API rate limits
+  cannot cause `wp: command not found`.
 - **PHPUnit** when the repo has `phpunit.xml(.dist)`:
   - `standalone` mode: plain `phpunit --configuration phpunit.xml.dist`.
   - `woocommerce-dev` mode (bootstrap references `WP_TESTS_DIR`/`WC_PLUGIN_DIR`):
@@ -76,6 +82,7 @@ jobs:
       # wp: 'latest'
       # woo-version: 'latest'
       # pcp-waived: 'some_warning_code'
+      # pcp-exclude-checks: 'plugin_updater'  # only for self-hosted Update URI plugins
 ```
 
 Non-WooCommerce plugins drop the matrix and pass `woo: false`. Plugins whose

@@ -136,6 +136,22 @@ if ( $is_woo ) {
 
 if ( ! is_file( 'readme.txt' ) ) {
 	wpqa_warning( 'readme.txt missing (WordPress.org distribution metadata; README.md alone is not parsed by .org).' );
+} else {
+	$readme = (string) file_get_contents( 'readme.txt' );
+	if ( preg_match( '/^Tags\s*:\s*(.+)$/mi', $readme, $m ) ) {
+		$tags = array_filter( array_map( 'trim', explode( ',', $m[1] ) ) );
+		if ( count( $tags ) > 5 ) {
+			wpqa_warning( 'readme.txt lists ' . count( $tags ) . ' tags; Plugin Check allows at most 5.' );
+		}
+	}
+	// Short description sits between the header block and the first == Section ==.
+	if ( preg_match( '/\R\R([^\r\n=][^\r\n]*)\R\R==\s*Description\s*==/i', $readme, $m ) ) {
+		$short_desc = trim( $m[1] );
+		$len        = function_exists( 'mb_strlen' ) ? mb_strlen( $short_desc ) : strlen( $short_desc );
+		if ( $len > 150 ) {
+			wpqa_warning( "readme.txt short description is {$len} characters; Plugin Check requires <= 150." );
+		}
+	}
 }
 
 $text_domain = wpqa_header( $source, 'Text Domain' );

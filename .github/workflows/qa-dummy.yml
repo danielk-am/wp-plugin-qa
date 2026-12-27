@@ -1,9 +1,21 @@
 name: QA dummy plugin
 on:
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  gate-test:
+    name: PCP gate meta-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          php-version: '8.3'
+      - run: php bin/plugin-check-gate-test.php
   static:
     uses: ./.github/workflows/static.yml
     with:
@@ -11,7 +23,7 @@ jobs:
       main-file: examples/qa-dummy/qa-dummy.php
       woo: false
   runtime:
-    needs: static
+    needs: [gate-test, static]
     uses: ./.github/workflows/runtime.yml
     with:
       slug: qa-dummy
