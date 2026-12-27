@@ -47,6 +47,11 @@ on:
         required: false
         type: string
         default: ''
+      pcp-exclude-checks:
+        description: 'Comma-separated Plugin Check check slugs to exclude (e.g. plugin_updater for self-hosted Update URI plugins)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -84,10 +89,26 @@ jobs:
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           php-version: ${{ inputs.php }}
           extensions: mysqli, mbstring, dom, zip, gd, curl
           tools: wp-cli, phpunit:9.6
+
+      - name: Ensure WP-CLI is available
+        run: |
+          set -euo pipefail
+          if ! command -v wp >/dev/null 2>&1; then
+            echo "wp-cli missing after setup-php; installing official phar with retries..."
+            curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+              -o /tmp/wp-cli.phar \
+              https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+            php /tmp/wp-cli.phar --info >/dev/null
+            sudo install -m 0755 /tmp/wp-cli.phar /usr/local/bin/wp
+            rm -f /tmp/wp-cli.phar
+          fi
+          wp --info
 
       - name: Detect PHPUnit mode
         id: phpunit
@@ -171,6 +192,7 @@ jobs:
       - name: Plugin Check (PCP) on the installed package
         env:
           PCP_WAIVED: ${{ inputs.pcp-waived }}
+          PCP_EXCLUDE_CHECKS: ${{ inputs.pcp-exclude-checks }}
         run: |
           set -euo pipefail
           SLUG='${{ inputs.slug }}'
@@ -182,8 +204,16 @@ jobs:
             if curl -fsS http://127.0.0.1:8899/wp-login.php > /dev/null; then break; fi
             sleep 1
           done
+          PCP_ARGS=(plugin check "$SLUG" --path=wp --require=wp/wp-content/plugins/plugin-check/cli.php --format=json)
+          if [ -n "${PCP_EXCLUDE_CHECKS:-}" ]; then
+            if ! [[ "$PCP_EXCLUDE_CHECKS" =~ ^[a-z0-9_,-]+$ ]]; then
+              echo "FAIL: invalid pcp-exclude-checks value: '$PCP_EXCLUDE_CHECKS'" >&2
+              exit 1
+            fi
+            PCP_ARGS+=(--exclude-checks="$PCP_EXCLUDE_CHECKS")
+          fi
           set +e
-          wp plugin check "$SLUG" --path=wp --require=wp/wp-content/plugins/plugin-check/cli.php --format=json > plugin-check.json 2> plugin-check.stderr
+          wp "${PCP_ARGS[@]}" > plugin-check.json 2> plugin-check.stderr
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then cat plugin-check.stderr; fi

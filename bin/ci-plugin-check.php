@@ -25,9 +25,10 @@ if ( false !== $env && '' !== trim( $env ) ) {
 	$waived = array_filter( array_map( 'trim', explode( ',', $env ) ) );
 }
 
-$errors   = 0;
-$warnings = 0;
-$reports  = 0;
+$errors       = 0;
+$warnings     = 0;
+$reports      = 0;
+$current_file = '';
 
 if ( array( 'Success: Checks complete. No errors found.' ) === $lines ) {
 	echo "PASS Plugin Check: no findings\n";
@@ -36,6 +37,7 @@ if ( array( 'Success: Checks complete. No errors found.' ) === $lines ) {
 
 foreach ( $lines as $line ) {
 	if ( 0 === strpos( $line, 'FILE: ' ) ) {
+		$current_file = trim( substr( $line, 6 ) );
 		continue;
 	}
 	$items = json_decode( $line );
@@ -51,9 +53,16 @@ foreach ( $lines as $line ) {
 		if ( ! isset( $item['type'], $item['code'] ) ) {
 			throw new RuntimeException( 'Malformed finding' );
 		}
-		$type = strtoupper( $item['type'] );
+		$type     = strtoupper( $item['type'] );
+		$location = '' !== $current_file ? $current_file : '';
+		if ( isset( $item['line'] ) && '' !== (string) $item['line'] ) {
+			$location .= ( '' !== $location ? ':' : 'line ' ) . (string) $item['line'];
+		}
+		$prefix  = '' !== $location ? "{$location} " : '';
+		$message = isset( $item['message'] ) ? trim( preg_replace( '/\s+/', ' ', (string) $item['message'] ) ) : '';
 		if ( 'ERROR' === $type ) {
 			++$errors;
+			echo "BLOCKING [ERROR] {$prefix}{$item['code']}: {$message}\n";
 		} elseif ( 'WARNING' === $type ) {
 			if ( in_array( $item['code'], $waived, true ) ) {
 				echo "WAIVED Plugin Check warning: {$item['code']}\n";
@@ -61,6 +70,7 @@ foreach ( $lines as $line ) {
 			}
 			++$warnings;
 			++$errors;
+			echo "BLOCKING [WARNING] {$prefix}{$item['code']}: {$message}\n";
 		} else {
 			throw new RuntimeException( 'Unexpected finding severity' );
 		}
