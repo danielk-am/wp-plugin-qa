@@ -159,6 +159,68 @@ if ( null !== $text_domain && $text_domain !== $options['slug'] ) {
 	wpqa_warning( "Text Domain '{$text_domain}' does not match the plugin slug '{$options['slug']}'." );
 }
 
+// --- Secrets & productisation hygiene gate -----------------------------------
+
+$hygiene_exts  = array( 'php', 'js', 'ts', 'tsx', 'jsx', 'css', 'scss', 'json', 'txt', 'md' );
+$hygiene_skip  = array( '.git', 'node_modules', 'vendor', 'wpqa-kit', 'tools', 'pdf-dependencies', 'docs', 'tests' );
+$hygiene_files = array( 'package-lock.json', 'composer.lock' );
+$is_product    = (bool) preg_match( '/^(alkamy|danielkam)-/i', $options['slug'] );
+
+$secret_patterns = array(
+	'private key block'  => '/-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/',
+	'AWS access key'     => '/\bAKIA[0-9A-Z]{16}\b/',
+	'GitHub PAT'         => '/\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b/',
+	'Stripe live key'    => '/\bsk_live_[A-Za-z0-9]{16,}\b/',
+	'Google API key'     => '/\bAIza[0-9A-Za-z_-]{35}\b/',
+);
+
+$product_leak_patterns = array(
+	'reference archive source' => '/\bgplvault\b/i',
+	'client-specific prefix'   => '/\btsa_[a-z0-9_]+|tsa-hello-commerce|tallship\.com\.sg|tallshipadventures/i',
+);
+
+$dir_iter = new RecursiveDirectoryIterator( '.', FilesystemIterator::SKIP_DOTS );
+$filter   = new RecursiveCallbackFilterIterator(
+	$dir_iter,
+	static function ( SplFileInfo $current ) use ( $hygiene_skip ): bool {
+		if ( $current->isDir() ) {
+			return ! in_array( $current->getFilename(), $hygiene_skip, true );
+		}
+		return true;
+	}
+);
+$iterator = new RecursiveIteratorIterator( $filter );
+
+foreach ( $iterator as $file_info ) {
+	if ( ! $file_info->isFile() ) {
+		continue;
+	}
+	$filename = $file_info->getFilename();
+	if ( in_array( $filename, $hygiene_files, true ) ) {
+		continue;
+	}
+	$ext = strtolower( pathinfo( $filename, PATHINFO_EXTENSION ) );
+	if ( ! in_array( $ext, $hygiene_exts, true ) ) {
+		continue;
+	}
+	$rel_path = ltrim( str_replace( '\\', '/', $file_info->getPathname() ), './' );
+	$contents = (string) file_get_contents( $file_info->getPathname() );
+
+	foreach ( $secret_patterns as $label => $regex ) {
+		if ( preg_match( $regex, $contents ) ) {
+			wpqa_error( "Potential hardcoded {$label} detected in {$rel_path}." );
+		}
+	}
+
+	if ( $is_product ) {
+		foreach ( $product_leak_patterns as $label => $regex ) {
+			if ( preg_match( $regex, $contents ) ) {
+				wpqa_error( "Productisation hygiene violation ({$label}) detected in {$rel_path}." );
+			}
+		}
+	}
+}
+
 // --- Verdict ------------------------------------------------------------------
 
 $errors   = $GLOBALS['wpqa_errors'] ?? 0;
