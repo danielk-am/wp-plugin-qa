@@ -2,12 +2,12 @@
 /**
  * wp-plugin-qa static compatibility gate.
  *
- * Verifies, without a WordPress install, that a plugin declares what every
- * distribution surface needs: plugin headers, WooCommerce version headers,
- * and HPOS (custom order tables) compatibility.
+ * Verifies, without a WordPress install, that a plugin or theme declares what
+ * every distribution surface needs: standard headers, Update URI policy,
+ * WooCommerce version headers, and HPOS (custom order tables) compatibility.
  *
- * Usage (from the plugin repository root):
- *   php wpqa-static-check.php --main-file <path> --slug <slug> --woo <true|false>
+ * Usage (from the plugin or theme repository root):
+ *   php wpqa-static-check.php --main-file <path> --slug <slug> [--woo <true|false>] [--type <plugin|theme>] [--distribution <auto|self-hosted|wp-org>]
  *
  * Policy:
  *   ERROR   -> exit 1, blocks CI.
@@ -25,9 +25,11 @@ if ( 'cli' !== PHP_SAPI ) {
 // --- Argument parsing -------------------------------------------------------
 
 $options = array(
-	'main-file' => '',
-	'slug'      => '',
-	'woo'       => 'false',
+	'main-file'    => '',
+	'slug'         => '',
+	'woo'          => 'false',
+	'type'         => 'plugin',
+	'distribution' => 'auto',
 );
 
 for ( $i = 1; $i < $argc; $i++ ) {
@@ -39,12 +41,21 @@ for ( $i = 1; $i < $argc; $i++ ) {
 	}
 }
 
-if ( '' === $options['main-file'] || '' === $options['slug'] ) {
-	fwrite( STDERR, "Usage: php wpqa-static-check.php --main-file <path> --slug <slug> [--woo <true|false>]\n" );
+$type         = strtolower( $options['type'] );
+$distribution = strtolower( $options['distribution'] );
+
+if (
+	'' === $options['main-file']
+	|| '' === $options['slug']
+	|| ! in_array( $type, array( 'plugin', 'theme' ), true )
+	|| ! in_array( $distribution, array( 'auto', 'self-hosted', 'wp-org' ), true )
+) {
+	fwrite( STDERR, "Usage: php wpqa-static-check.php --main-file <path> --slug <slug> [--woo <true|false>] [--type <plugin|theme>] [--distribution <auto|self-hosted|wp-org>]\n" );
 	exit( 1 );
 }
 
-$is_woo = ( 'true' === strtolower( $options['woo'] ) );
+$is_theme = ( 'theme' === $type );
+$is_woo   = ( ! $is_theme && 'true' === strtolower( $options['woo'] ) );
 
 function wpqa_error( string $message ): void {
 	fwrite( STDERR, "ERROR: {$message}\n" );
@@ -60,14 +71,14 @@ function wpqa_warning( string $message ): void {
 
 $path = $options['main-file'];
 if ( ! is_file( $path ) ) {
-	wpqa_error( "Main plugin file not found: {$path}" );
+	wpqa_error( ( $is_theme ? 'Theme stylesheet' : 'Main plugin file' ) . " not found: {$path}" );
 	fwrite( STDERR, "FAIL wp-plugin-qa static gate\n" );
 	exit( 1 );
 }
 $source = (string) file_get_contents( $path );
 
 /**
- * Fetch one "Plugin Name:"-style header value.
+ * Fetch one "Plugin Name:" / "Theme Name:"-style header value.
  */
 function wpqa_header( string $source, string $field ): ?string {
 	if ( preg_match( '/^\s*\*?\s*' . preg_quote( $field, '/' ) . '\s*:\s*(.+)$/mi', $source, $m ) ) {
@@ -78,8 +89,11 @@ function wpqa_header( string $source, string $field ): ?string {
 
 // --- Header checks ----------------------------------------------------------
 
-if ( null === wpqa_header( $source, 'Plugin Name' ) ) {
-	wpqa_error( 'Plugin Name header missing from ' . $path );
+$name_header = $is_theme ? 'Theme Name' : 'Plugin Name';
+$uri_header  = $is_theme ? 'Theme URI' : 'Plugin URI';
+
+if ( null === wpqa_header( $source, $name_header ) ) {
+	wpqa_error( "{$name_header} header missing from {$path}" );
 }
 
 $version = wpqa_header( $source, 'Version' );
@@ -99,6 +113,42 @@ if ( null === $requires_php ) {
 	wpqa_error( 'Requires PHP header missing from ' . $path );
 } elseif ( ! preg_match( '/^\d+(\.\d+)?$/', $requires_php ) ) {
 	wpqa_error( "Requires PHP header is not a version number: '{$requires_php}'" );
+}
+
+$tested_up_to = wpqa_header( $source, 'Tested up to' );
+if ( null === $tested_up_to ) {
+	wpqa_warning( "Tested up to header missing from {$path}." );
+} elseif ( ! preg_match( '/^\d+(\.\d+){0,2}$/', $tested_up_to ) ) {
+	wpqa_error( "Tested up to header is not a version number: '{$tested_up_to}'" );
+}
+
+$recommended_headers = array(
+	$uri_header,
+	'Description',
+	'Author',
+	'Author URI',
+	'License',
+	'License URI',
+);
+foreach ( $recommended_headers as $header_name ) {
+	if ( null === wpqa_header( $source, $header_name ) ) {
+		wpqa_warning( "{$header_name} header missing from {$path}." );
+	}
+}
+
+$update_uri = wpqa_header( $source, 'Update URI' );
+if ( 'self-hosted' === $distribution ) {
+	if ( null === $update_uri ) {
+		wpqa_error( "Update URI header missing from {$path} (required for --distribution self-hosted to prevent WordPress.org slug hijacking)." );
+	} elseif ( 'false' !== strtolower( $update_uri ) && ! preg_match( '~^https://[^\s]+$~i', $update_uri ) ) {
+		wpqa_error( "Update URI header must be 'false' or an https:// URL: '{$update_uri}'" );
+	}
+} elseif ( 'wp-org' === $distribution ) {
+	if ( null !== $update_uri ) {
+		wpqa_error( "Update URI header must be omitted for --distribution wp-org (found '{$update_uri}')." );
+	}
+} elseif ( null === $update_uri ) {
+	wpqa_warning( "Update URI header missing from {$path} (set https://github.com/<owner>/<repo> or false for self-hosted, or pass --distribution wp-org)." );
 }
 
 // --- WooCommerce compatibility checks ----------------------------------------
@@ -155,8 +205,10 @@ if ( ! is_file( 'readme.txt' ) ) {
 }
 
 $text_domain = wpqa_header( $source, 'Text Domain' );
-if ( null !== $text_domain && $text_domain !== $options['slug'] ) {
-	wpqa_warning( "Text Domain '{$text_domain}' does not match the plugin slug '{$options['slug']}'." );
+if ( null === $text_domain ) {
+	wpqa_warning( "Text Domain header missing from {$path}." );
+} elseif ( $text_domain !== $options['slug'] ) {
+	wpqa_warning( "Text Domain '{$text_domain}' does not match the " . ( $is_theme ? 'theme' : 'plugin' ) . " slug '{$options['slug']}'." );
 }
 
 // --- Secrets & productisation hygiene gate -----------------------------------
