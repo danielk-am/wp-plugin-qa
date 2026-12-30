@@ -33,13 +33,14 @@ function wpqa_test_cleanup( string $dir ): void {
 	rmdir( $dir );
 }
 
-function wpqa_test_run( string $script, string $cwd, string $main_file, string $slug ): array {
+function wpqa_test_run( string $script, string $cwd, string $main_file, string $slug, string $extra_args = '' ): array {
 	$cmd = sprintf(
-		'cd %s && php %s --main-file %s --slug %s --woo false 2>&1',
+		'cd %s && php %s --main-file %s --slug %s --woo false %s 2>&1',
 		escapeshellarg( $cwd ),
 		escapeshellarg( $script ),
 		escapeshellarg( $main_file ),
-		escapeshellarg( $slug )
+		escapeshellarg( $slug ),
+		$extra_args
 	);
 	$out  = array();
 	$code = 0;
@@ -104,6 +105,53 @@ try {
 	wpqa_test_make_plugin( $d6, 'tsa-custom-module', '$k = "tsa_custom_option";' );
 	list( $c6, $o6 ) = wpqa_test_run( $script, $d6, 'tsa-custom-module.php', 'tsa-custom-module' );
 	wpqa_assert( 'tsa-* client plugin allowed to use tsa_ prefix', 0 === $c6, $o6 );
+
+	// 7. Missing distribution headers emit warnings without blocking in auto mode.
+	wpqa_assert(
+		'auto mode warns on missing Author/License/Update URI headers',
+		0 === $c1 && false !== strpos( $o1, 'Author header missing' ) && false !== strpos( $o1, 'Update URI header missing' ),
+		$o1
+	);
+
+	// 8. --distribution self-hosted blocks missing Update URI.
+	list( $c8, $o8 ) = wpqa_test_run( $script, $d1, 'alkamy-demo.php', 'alkamy-demo', '--distribution self-hosted' );
+	wpqa_assert( 'self-hosted blocks missing Update URI', 1 === $c8 && false !== strpos( $o8, 'Update URI header missing' ), $o8 );
+
+	// 9. --distribution self-hosted accepts valid GitHub Update URI and full headers cleanly.
+	$d9 = $base . '/self-hosted-ok';
+	mkdir( $d9, 0777, true );
+	file_put_contents(
+		$d9 . '/alkamy-complete.php',
+		"<?php\n/**\n * Plugin Name: Complete Plugin\n * Plugin URI: https://example.com/alkamy-complete\n * Description: Demo.\n * Version: 1.0.0\n * Requires at least: 6.9\n * Tested up to: 7.0\n * Requires PHP: 8.2\n * Author: Example Studio\n * Author URI: https://example.com\n * License: GPL-2.0-or-later\n * License URI: https://www.gnu.org/licenses/gpl-2.0.html\n * Text Domain: alkamy-complete\n * Update URI: https://github.com/example-owner/alkamy-complete\n */\n"
+	);
+	file_put_contents( $d9 . '/readme.txt', "=== Complete Plugin ===\nTags: demo\n\nShort summary.\n\n== Description ==\n" );
+	list( $c9, $o9 ) = wpqa_test_run( $script, $d9, 'alkamy-complete.php', 'alkamy-complete', '--distribution self-hosted' );
+	wpqa_assert( 'complete self-hosted plugin passes with zero warnings', 0 === $c9 && false === strpos( $o9, 'WARNING:' ), $o9 );
+
+	// 10. --distribution wp-org blocks Update URI header.
+	list( $c10, $o10 ) = wpqa_test_run( $script, $d9, 'alkamy-complete.php', 'alkamy-complete', '--distribution wp-org' );
+	wpqa_assert( 'wp-org blocks Update URI header', 1 === $c10 && false !== strpos( $o10, 'must be omitted for --distribution wp-org' ), $o10 );
+
+	// 11. --type theme checks style.css headers with --distribution self-hosted.
+	$d11 = $base . '/theme-ok';
+	mkdir( $d11, 0777, true );
+	file_put_contents(
+		$d11 . '/style.css',
+		"/*\nTheme Name: Example Block Theme\nTheme URI: https://example.com/example-block\nAuthor: Example Studio\nAuthor URI: https://example.com\nDescription: Standalone block theme.\nVersion: 1.0.0\nRequires at least: 6.9\nTested up to: 7.0\nRequires PHP: 8.2\nLicense: GPL-2.0-or-later\nLicense URI: https://www.gnu.org/licenses/gpl-2.0.html\nText Domain: example-block\nUpdate URI: https://github.com/example-owner/example-block\n*/\n"
+	);
+	file_put_contents( $d11 . '/readme.txt', "=== Example Block Theme ===\n\nShort summary.\n\n== Description ==\n" );
+	list( $c11, $o11 ) = wpqa_test_run( $script, $d11, 'style.css', 'example-block', '--type theme --distribution self-hosted' );
+	wpqa_assert( 'complete self-hosted theme passes with zero warnings', 0 === $c11 && false === strpos( $o11, 'WARNING:' ), $o11 );
+
+	// 12. Invalid Tested up to version format fails.
+	$d12 = $base . '/bad-tested';
+	mkdir( $d12, 0777, true );
+	file_put_contents(
+		$d12 . '/alkamy-bad.php',
+		"<?php\n/**\n * Plugin Name: Bad Version\n * Version: 1.0.0\n * Requires at least: 6.9\n * Tested up to: latest\n * Requires PHP: 8.2\n * Text Domain: alkamy-bad\n */\n"
+	);
+	list( $c12, $o12 ) = wpqa_test_run( $script, $d12, 'alkamy-bad.php', 'alkamy-bad' );
+	wpqa_assert( 'non-numeric Tested up to blocked', 1 === $c12 && false !== strpos( $o12, 'Tested up to header is not a version number' ), $o12 );
 } finally {
 	wpqa_test_cleanup( $base );
 }
